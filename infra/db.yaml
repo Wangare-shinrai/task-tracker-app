@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: RDS PostgreSQL Database Stack for TaskTracker
+
+Parameters:
+  VpcId:
+    Type: String
+    Description: VPC where RDS will be launched
+  PrivateSubnet1:
+    Type: String
+    Description: First private subnet ID
+  PrivateSubnet2:
+    Type: String
+    Description: Second private subnet ID
+  EC2SecurityGroup:
+    Type: String
+    Description: Security group of EC2 instances
+
+Resources:
+  # Subnet group for RDS
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnet group for TaskTracker PostgreSQL
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+
+  # Security Group for RDS
+  RDSSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow PostgreSQL access from EC2 only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref EC2SecurityGroup
+
+  # Secrets Manager for DB credentials
+  DBSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub tasktracker-db-secret-${AWS::StackName}
+      Description: RDS PostgreSQL credentials
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "taskadmin"}'
+        GenerateStringKey: "password"
+        PasswordLength: 16
+        ExcludeCharacters: '"@/\\'
+
+  # RDS PostgreSQL Instance
+  RDSInstance:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: tasktracker-postgres
+      AllocatedStorage: 20
+      DBInstanceClass: db.t3.micro
+      Engine: postgres
+      EngineVersion: 15.7
+      MultiAZ: true
+      MasterUsername: !Join [ ":", [ "{{resolve:secretsmanager", !Ref DBSecret, "SecretString:username}}" ] ]
+      MasterUserPassword: !Join [ ":", [ "{{resolve:secretsmanager", !Ref DBSecret, "SecretString:password}}" ] ]
+      VPCSecurityGroups:
+        - !Ref RDSSecurityGroup
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      StorageEncrypted: true
+      BackupRetentionPeriod: 7
+      PubliclyAccessible: false
+
+Outputs:
+  RDSEndpoint:
+    Description: PostgreSQL RDS Endpoint
+    Value: !GetAtt RDSInstance.Endpoint.Address
+  RDSSecurityGroupId:
+    Description: Security Group ID for RDS
+    Value: !Ref RDSSecurityGroup
+  DBSecretArn:
+    Description: ARN of Secrets Manager Secret
+    Value: !Ref DBSecret
